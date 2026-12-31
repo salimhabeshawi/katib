@@ -1,0 +1,192 @@
+name: Packages
+
+# Builds and tests Katib for every platform.
+#
+# To release: raise the version in CMakeLists.txt, say what is new in CHANGELOG.md, and push
+# a tag such as v0.3.0. Or use "Run workflow" on GitHub with "publish" ticked, which makes
+# the tag too. Nothing is published unless every platform passes.
+#
+# It also runs when something changes that only this can test. The files are then kept on
+# the page of the run for two weeks.
+on:
+  push:
+    tags: ['v*']
+    branches: [main]
+    paths: &paths ['.github/workflows/packages.yml', 'packaging/**', 'tools/**', 'patches/**', 'CMakeLists.txt']
+  pull_request:
+    paths: *paths
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish a release when everything passes
+        type: boolean
+        default: false
+
+concurrency: # a newer change stops the build of an older one, but never a release
+  group: packages-${{ github.ref }}-${{ inputs.publish && 'publish' || 'build' }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') && !inputs.publish }}
+
+permissions:
+  contents: read
+
+env:
+  MOST_BYTES: 16000000 # the largest a package may be
+
+jobs:
+  linux:
+    name: Linux ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x86_64, runner: ubuntu-24.04 }
+          - { arch: aarch64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    env:
+      FOLDER: ${{ github.workspace }}/build
+    steps:
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Qt takes most of an hour, so it is kept until something about it changes.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: qt
+        with:
+          path: build/qt
+          key: qt-linux-${{ matrix.arch }}-${{ hashFiles('tools/build-qt.sh', 'patches/qtbase-*', 'packaging/linux.Dockerfile') }}
+      - name: Build Qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        run: |
+          QT_ONLY=1 JOBS=$(nproc) packaging/run.sh linux /katib/tools/build-qt.sh linux /build
+          sudo chown -R "$USER" build
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: build/qt
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+      - name: Build Katib
+        run: TARGETS=all JOBS=$(nproc) packaging/run.sh linux /katib/tools/build-qt.sh linux /build
+      - name: Pack
+        run: |
+          packaging/run.sh linux /katib/packaging/linux.sh /build /build/packages
+          sudo chown -R "$USER" build
+          sudo apt-get update -q && sudo apt-get install -qy flatpak
+          packaging/flatpak.sh build/packages/Katib-*.tar.xz build/packages
+      - name: Check the size
+        run: |
+          for f in build/packages/*; do
+            size=$(stat -c %s "$f"); echo "$f: $size"
+            [ "$size" -le "$MOST_BYTES" ] || { echo "::error::$f is too large"; exit 1; }
+          done
+      - name: Try it on other systems
+        run: |
+          jobs=
+          for image in almalinux:8 debian:12 debian:13 ubuntu:22.04 ubuntu:24.04 fedora:latest; do
+            docker run --rm -v "$PWD/build/packages:/packages:ro" -v "$PWD/build/app:/tests:ro" -v "$PWD:/katib:ro" \
+              "$image" sh /katib/packaging/test-linux.sh /packages /tests &
+            jobs="$jobs $!"
+          done
+          for job in $jobs; do wait "$job"; done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-linux-${{ matrix.arch }}
+          path: build/packages/*
+          if-no-files-found: error
+          retention-days: 14
+
+  windows:
+    name: Windows
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      FOLDER: ${{ github.workspace }}/build
+    steps:
+      - *checkout
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: qt
+        with:
+          path: |
+            build/qt
+            build/qt-host
+          key: qt-windows-${{ hashFiles('tools/build-qt.sh', 'patches/qtbase-*', 'packaging/windows.Dockerfile', 'packaging/mingw.cmake') }}
+      - name: Build Qt
+        if: steps.qt.outputs.cache-hit != 'true'
+        run: |
+          QT_ONLY=1 JOBS=$(nproc) packaging/run.sh windows /katib/tools/build-qt.sh windows /build
+          sudo chown -R "$USER" build
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.qt.outputs.cache-hit != 'true'
+        with:
+          path: |
+            build/qt
+            build/qt-host
+          key: ${{ steps.qt.outputs.cache-primary-key }}
+      - name: Build Katib
+        run: TARGETS=all JOBS=$(nproc) packaging/run.sh windows /katib/tools/build-qt.sh windows /build
+      - name: Pack
+        run: |
+          packaging/run.sh windows /katib/packaging/windows.sh /build /build/packages
+          sudo chown -R "$USER" build
+          mkdir build/tests && cp build/app/test_*.exe build/tests
+          size=$(stat -c %s build/packages/Katib-setup.exe)
+          [ "$size" -le "$MOST_BYTES" ] || { echo "::error::the installer is too large: $size"; exit 1; }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-windows
+          path: build/packages/*
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tests-windows
+          path: build/tests/*
+          retention-days: 3
+
+  windows-test:
+    name: Try it on Windows
+    needs: windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: package-windows, path: packages }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: tests-windows, path: tests-built }
+      - name: Test, install, start and remove
+        shell: pwsh
+        run: packaging/test-windows.ps1 packages tests-built
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: windows-screenshot
+          path: '*.png'
+          if-no-files-found: ignore
+          retention-days: 3
+
+  release:
+    name: Publish
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.publish
+    needs: [linux, windows-test]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - *checkout
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { path: packages, pattern: 'package-*', merge-multiple: true }
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(sed -n 's/^project(katib VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::the tag is $GITHUB_REF_NAME, but the program is $version"; exit 1
+          fi
+          awk -v v="$version" '/^## /{on = $2 == v; next} on' CHANGELOG.md > notes.md
+          [ -s notes.md ] || { echo "::error::CHANGELOG.md says nothing about $version"; exit 1; }
+          cd packages
+          sha256sum * > SHA256SUMS
+          gh release create "v$version" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Katib $version" --notes-file ../notes.md --latest *

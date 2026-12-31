@@ -1,0 +1,49 @@
+name: Check
+
+# The quick one: builds Katib with the Qt of Fedora and runs every test, in a few minutes.
+on:
+  pull_request:
+    paths-ignore: ['**.md', 'docs/**']
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**']
+
+concurrency: # only the latest change matters
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    container: registry.fedoraproject.org/fedora:latest
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.cache/ccache
+      CCACHE_MAXSIZE: 300M
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Qt
+        run: dnf -y -q install --setopt=install_weak_deps=False cmake ninja-build gcc-c++ ccache qt6-qtbase-devel qt6-qtsvg
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .cache/ccache
+          key: ccache-${{ github.run_id }}
+          restore-keys: ccache-
+      - name: Build
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_C_COMPILER_LAUNCHER=ccache
+          cmake --build build
+          cmake --build build --target fuzz_math fuzz_export
+      - name: Test
+        run: ctest --test-dir build --output-on-failure --parallel 4
+      - name: Scrambled documents
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: |
+          build/fuzz_math 20 ${{ github.run_number }}
+          build/fuzz_export tests/data/math.md 20 ${{ github.run_number }}
