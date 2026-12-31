@@ -1,0 +1,11 @@
+# For https://github.com/microsoft/winget-pkgs. release.sh fills in the version and checksum.
+PackageIdentifier: Katib.Katib
+PackageVersion: @VERSION@
+PackageLocale: en-US
+Publisher: Katib
+PackageName: Katib
+PackageUrl: https://github.com/salimhabeshawi/katib
+License: See the project page
+ShortDescription: Small, fast Markdown editor for Arabic and English
+ManifestType: defaultLocale
+ManifestVersion: 1.9.0

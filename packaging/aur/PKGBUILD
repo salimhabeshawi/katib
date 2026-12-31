@@ -1,0 +1,24 @@
+# The checksums are filled in for each release: updpkgsums
+pkgname=katib-bin
+pkgver=0.2.0
+pkgrel=1
+pkgdesc='Small, fast Markdown editor for Arabic and English'
+arch=('x86_64' 'aarch64')
+url='https://github.com/salimhabeshawi/katib'
+license=('custom')
+depends=('fontconfig' 'freetype2' 'libx11' 'libxcb' 'dbus' 'glibc')
+provides=('katib')
+conflicts=('katib')
+options=('!strip')
+source_x86_64=("Katib-$pkgver-x86_64.tar.xz::$url/releases/download/v$pkgver/Katib-x86_64.tar.xz")
+source_aarch64=("Katib-$pkgver-aarch64.tar.xz::$url/releases/download/v$pkgver/Katib-aarch64.tar.xz")
+sha256sums_x86_64=('SKIP')
+sha256sums_aarch64=('SKIP')
+
+package() {
+  cd "Katib-$pkgver-$CARCH"
+  install -d "$pkgdir/usr/share/licenses"
+  cp -r bin lib share "$pkgdir/usr"
+  mv "$pkgdir/usr/share/doc/katib" "$pkgdir/usr/share/licenses/$pkgname"
+  rmdir "$pkgdir/usr/share/doc"
+}

@@ -1,0 +1,136 @@
+--- src/md4c.c
++++ src/md4c.c
+@@ -3655,13 +3655,18 @@
+                     if(flags != 0)
+                         ADD_MARK(ch, off, off + 1, flags);
+                 } else if(tmp - off <= 2  &&  (ctx->parser.flags & MD_FLAG_STRIKETHROUGH)) {
+-                    /* Strikethrough: standard GFM left/right-flanking rules. */
+-                    unsigned flags = MD_MARK_POTENTIAL_OPENER | MD_MARK_POTENTIAL_CLOSER;
+-
+-                    if(off > line->beg  &&  !ISUNICODEWHITESPACEBEFORE(off)  &&  !ISUNICODEPUNCTBEFORE(off))
+-                        flags &= ~MD_MARK_POTENTIAL_OPENER;
+-                    if(tmp < line->end  &&  !ISUNICODEWHITESPACE(tmp)  &&  !ISUNICODEPUNCT(tmp))
+-                        flags &= ~MD_MARK_POTENTIAL_CLOSER;
++                    /* Katib: left/right-flanking rules as in cmark-gfm. Arabic joins words
++                     * like "and" to the next one, so this must also work inside words. */
++                    int space_before = (off == line->beg  ||  ISUNICODEWHITESPACEBEFORE(off));
++                    int space_after = (tmp >= line->end  ||  ISUNICODEWHITESPACE(tmp));
++                    int punct_before = !space_before  &&  ISUNICODEPUNCTBEFORE(off);
++                    int punct_after = !space_after  &&  ISUNICODEPUNCT(tmp);
++                    unsigned flags = 0;
++
++                    if(!space_after  &&  (!punct_after || space_before || punct_before))
++                        flags |= MD_MARK_POTENTIAL_OPENER;
++                    if(!space_before  &&  (!punct_before || space_after || punct_after))
++                        flags |= MD_MARK_POTENTIAL_CLOSER;
+                     if(flags != 0)
+                         ADD_MARK(ch, off, tmp, flags);
+                 }
+@@ -4566,7 +4571,8 @@
+ 
+     /* Verify there's line boundary, whitespace, allowed punctuation or
+      * resolved opener mark just before the suspected autolink. */
+-    if(beg > line_beg  &&  !ISUNICODEWHITESPACEBEFORE(beg)  &&  !ISANYOF(beg-1, _T("({["))) {
++    if(beg > line_beg  &&  !ISUNICODEWHITESPACEBEFORE(beg)  &&  !ISANYOF(beg-1, _T("({["))  &&
++       ((unsigned char) CH(beg-1) < 0x80  ||  !ISUNICODEPUNCTBEFORE(beg))) {
+         MD_MARK* mark;
+ 
+         mark = md_scan_left_for_resolved_mark(ctx, left_cursor, beg-1, &left_cursor);
+@@ -4607,9 +4613,15 @@
+         }
+     }
+ 
++    /* Katib: as on GitHub, punctuation at the end belongs to the sentence. */
++    while(opener->ch != '@'  &&  end > beg  &&  ISANYOF(end-1, _T("._~")))
++        end--;
++
+     /* Verify there's line boundary, whitespace, allowed punctuation or
+-     * resolved closer mark just after the suspected autolink. */
+-    if(end < line_end  &&  !ISUNICODEWHITESPACE(end)  &&  !ISANYOF(end, _T(")}].!?,;"))) {
++     * resolved closer mark just after the suspected autolink.
++     * Katib: also punctuation outside ASCII, such as the Arabic comma. */
++    if(end < line_end  &&  !ISUNICODEWHITESPACE(end)  &&  !ISANYOF(end, _T(")}].!?,;~_"))  &&
++       ((unsigned char) CH(end) < 0x80  ||  !ISUNICODEPUNCT(end))) {
+         MD_MARK* mark;
+ 
+         mark = md_scan_right_for_resolved_mark(ctx, right_cursor, end, &right_cursor);
+@@ -5399,6 +5411,7 @@
+     unsigned is_task            : 1;
+     unsigned is_admonition      : 1;
+     unsigned admonition_type    : 3;
++    unsigned digits             : 2;    /* Katib: MD_BLOCK_OL_DETAIL::digits */
+     unsigned start;
+     unsigned mark_indent;
+     unsigned contents_indent;
+@@ -5673,7 +5686,8 @@
+             case MD_BLOCK_OL:
+                 det.ol.start = block->n_lines;
+                 det.ol.is_tight = (block->flags & MD_BLOCK_LOOSE_LIST) ? false : true;
+-                det.ol.mark_delimiter = (CHAR) block->data;
++                det.ol.mark_delimiter = (CHAR) (block->data & 0xff);
++                det.ol.digits = block->data >> 8;
+                 break;
+ 
+             case MD_BLOCK_LI:
+@@ -6502,7 +6516,7 @@
+ 
+                 MD_CHECK(md_push_container_bytes(ctx,
+                                 (is_ordered_list ? MD_BLOCK_OL : MD_BLOCK_UL),
+-                                c->start, c->ch, MD_BLOCK_CONTAINER_OPENER));
++                                c->start, c->ch | (c->digits << 8), MD_BLOCK_CONTAINER_OPENER));
+                 MD_CHECK(md_push_container_bytes(ctx, MD_BLOCK_LI,
+                                 c->task_mark_off,
+                                 (c->is_task ? CH(c->task_mark_off) : 0),
+@@ -6574,10 +6588,13 @@
+ {
+     OFF off = beg;
+     OFF max_end;
++    unsigned n_wide = 0;
+ 
+     if(off >= ctx->size  ||  indent >= ctx->code_indent_offset)
+         return false;
+ 
++    p_container->digits = 0;
++
+     /* Check for block quote mark. */
+     if(CH(off) == _T('>')) {
+         off++;
+@@ -6610,6 +6627,19 @@
+         p_container->start = p_container->start * 10 + CH(off) - _T('0');
+         off++;
+     }
++    /* Katib: Arabic-Indic (U+0660) and Persian (U+06F0) digits, two bytes each in UTF-8. */
++    if(off == beg  &&  off+1 < ctx->size) {
++        unsigned char lead = (unsigned char) CH(off);
++        unsigned char zero = (lead == 0xd9) ? 0xa0 : (lead == 0xdb) ? 0xb0 : 0;
++        while(zero != 0  &&  n_wide < 9  &&  off+1 < ctx->size  &&  (unsigned char) CH(off) == lead  &&
++              (unsigned char) CH(off+1) >= zero  &&  (unsigned char) CH(off+1) <= zero + 9) {
++            p_container->start = p_container->start * 10 + (unsigned char) CH(off+1) - zero;
++            off += 2;
++            n_wide++;
++        }
++        if(n_wide > 0)
++            p_container->digits = (lead == 0xd9) ? 1 : 2;
++    }
+     if(off > beg  &&
+        off < ctx->size  &&
+        (CH(off) == _T('.') || CH(off) == _T(')'))  &&
+@@ -6619,7 +6649,7 @@
+         p_container->is_loose = false;
+         p_container->is_task = false;
+         p_container->mark_indent = indent;
+-        p_container->contents_indent = indent + off - beg + 1;
++        p_container->contents_indent = indent + off - beg - n_wide + 1;
+         *p_end = off+1;
+         return true;
+     }
+--- src/md4c.h
++++ src/md4c.h
+@@ -303,6 +303,7 @@
+     unsigned start;             /* Start index of the ordered list. */
+     int is_tight;               /* Non-zero if tight list, zero if loose. */
+     MD_CHAR mark_delimiter;     /* Character delimiting the item marks in MarkDown source, e.g. '.' or ')' */
++    int digits;                 /* Katib: 0 for 0-9, 1 for Arabic-Indic, 2 for Persian digits */
+ } MD_BLOCK_OL_DETAIL;
+ 
+ /* Detailed info for MD_BLOCK_LI. */
