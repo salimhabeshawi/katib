@@ -10,7 +10,7 @@ static void startShell(QProcess &p, const QString &command)
 {
 #ifdef Q_OS_WIN
     p.setProgram(QStringLiteral("cmd.exe"));
-    p.setNativeArguments(QStringLiteral("/d /s /c \"") + command + u'"');
+    p.setNativeArguments(QStringLiteral("/d /s /c \"chcp 65001 > nul & ") + command + u'"'); // for UTF-8
     p.start();
 #else
     p.start(QStringLiteral("sh"), { QStringLiteral("-c"), command });
@@ -19,6 +19,24 @@ static void startShell(QProcess &p, const QString &command)
 
 using namespace Qt::StringLiterals;
 using VimText::Lines;
+
+// The commands of Windows take and give other line endings. Without them, some even take
+// short text for UTF-16.
+static QByteArray toShell(QString text)
+{
+#ifdef Q_OS_WIN
+    text.replace(u'\n', QStringLiteral("\r\n"));
+#endif
+    return text.toUtf8();
+}
+static QString fromShell(const QByteArray &bytes)
+{
+    QString text = QString::fromUtf8(bytes);
+#ifdef Q_OS_WIN
+    text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+#endif
+    return text;
+}
 
 static const QChar Esc(27), Return(u'\r');
 
@@ -400,7 +418,7 @@ bool Vim::runCommand(const QString &name, bool force, QString argument, int firs
         QProcess p;
         startShell(p, argument);
         p.waitForFinished(10000);
-        emit listing(argument, QString::fromUtf8(p.readAllStandardOutput() + p.readAllStandardError()).trimmed().split(u'\n'));
+        emit listing(argument, fromShell(p.readAllStandardOutput() + p.readAllStandardError()).trimmed().split(u'\n'));
         return true;
     }
     if (name == u"read") {
@@ -414,7 +432,7 @@ bool Vim::runCommand(const QString &name, bool force, QString argument, int firs
                 fail(tr("The command did not finish"));
                 return false;
             }
-            text = QString::fromUtf8(p.readAllStandardOutput());
+            text = fromShell(p.readAllStandardOutput());
         } else {
             QFile f(QDir(currentFile ? QFileInfo(currentFile()).path() : QString()).absoluteFilePath(argument));
             if (argument.isEmpty() || !f.open(QIODevice::ReadOnly)) {
@@ -974,7 +992,7 @@ bool Vim::filter(int first, int last, const QString &command)
     const int from = l.offset({ first, 0 }), to = l.offset({ last, l.length(last) });
     QProcess p;
     startShell(p, command);
-    p.write((l.between(from, to) + u'\n').toUtf8());
+    p.write(toShell(l.between(from, to) + u'\n'));
     p.closeWriteChannel();
     if (!p.waitForFinished(10000)) {
         p.kill();
@@ -983,10 +1001,10 @@ bool Vim::filter(int first, int last, const QString &command)
         return false;
     }
     if (p.exitCode() != 0) { // keep the text rather than replace it with an error
-        fail(QString::fromUtf8(p.readAllStandardError()).trimmed());
+        fail(fromShell(p.readAllStandardError()).trimmed());
         return false;
     }
-    QString text = QString::fromUtf8(p.readAllStandardOutput());
+    QString text = fromShell(p.readAllStandardOutput());
     if (text.endsWith(u'\n'))
         text.chop(1);
     replace(from, to, text);

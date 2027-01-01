@@ -64,6 +64,7 @@ private slots:
         row("map", u"|a b"_s, u":nmap Q dw<CR>Q"_s, u"|b"_s);
         row("map in insert mode", u"|"_s, u":inoremap kk <lt>Esc><CR>iakkx"_s, u"|"_s);
         row("filter through a command", u"|b\na"_s, u":%!sort<CR>"_s, u"|a\nb"_s);
+        row("filter arabic text", u"|ب\nأ\nword"_s, u":1,2!sort<CR>"_s, u"|أ\nب\nword"_s);
         row("failing command keeps the text", u"|b\na"_s, u":%!false<CR>"_s, u"|b\na"_s);
         row("gq", u"|aa bb cc"_s, u":set tw=5<CR>gqq"_s, u"aa bb\n|cc"_s);
         row("unknown keys do nothing", u"|ab"_s, u"zq&"_s, u"|ab"_s);
