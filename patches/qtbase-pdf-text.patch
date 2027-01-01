@@ -1,0 +1,259 @@
+--- a/src/gui/painting/qpdf.cpp
++++ b/src/gui/painting/qpdf.cpp
+@@ -26,6 +26,7 @@
+ #include <qxmlstream.h>
+ 
+ #include <cstdio>
++#include <limits>
+ #include <map>
+ 
+ #ifndef QT_NO_COMPRESS
+@@ -3517,41 +3518,119 @@
+         pos = end;
+     } while (pos < ti.num_chars);
+ #else
+-    qreal last_x = 0.;
+-    qreal last_y = 0.;
+-    for (int i = 0; i < glyphs.size(); ++i) {
++    // One entry per glyph cluster. Clusters are embedded as single glyphs that
++    // carry their source text; see QFontSubset::addCluster().
++    struct Out { qsizetype glyph; qreal x; qreal y; };
++    QVarLengthArray<Out> out;
++    const auto place = [&](int i) {
+         qreal x = positions[i].x.toReal();
+-        qreal y = positions[i].y.toReal();
++        const qreal y = positions[i].y.toReal();
+         if (synthesized & QFontEngine::SynthesizedItalic)
+             x += .3*y;
+-        x /= stretch;
+-        char buf[5];
+-        qsizetype g = font->addGlyph(glyphs[i]);
+-        *currentPage << x - last_x << last_y - y << "Td <"
+-                     << QPdf::toHex((ushort)g, buf) << "> Tj\n";
+-        last_x = x;
+-        last_y = y;
++        return QPointF(x / stretch, y);
++    };
++    QVarLengthArray<int> firstOut(ti.glyphs.numGlyphs + 1);
++    int printed = 0;
++    for (int i = 0; i < ti.glyphs.numGlyphs; ++i) {
++        firstOut[i] = printed;
++        if (!ti.glyphs.attributes[i].dontPrint)
++            printed += 1 + ((ti.flags & QTextItem::RightToLeft) ? ti.glyphs.justifications[i].nKashidas : 0);
++    }
++    firstOut[ti.glyphs.numGlyphs] = printed;
++    if (ti.logClusters && ti.chars && ti.num_chars > 0 && printed <= glyphs.size()) {
++        const qreal unitsPerPixel = fe->properties().emSquare.toReal() / size;
++        const int base = ti.logClusters[0];
++        for (int c = 0; c < ti.num_chars; ) {
++            int e = c + 1;
++            while (e < ti.num_chars && ti.logClusters[e] == ti.logClusters[c])
++                ++e;
++            const int gs = ti.logClusters[c] - base;
++            const int ge = e < ti.num_chars ? ti.logClusters[e] - base : ti.glyphs.numGlyphs;
++            if (gs >= 0 && ge <= ti.glyphs.numGlyphs && firstOut[gs] < firstOut[ge]) {
++                QPointF origin = place(firstOut[gs]);
++                if (firstOut[ge] - firstOut[gs] > 1 || (ti.flags & QTextItem::RightToLeft)) {
++                    // Some fonts draw dots as glyphs of their own, moved into place, or kern by
++                    // moving a letter. The cluster starts at its leftmost pen position.
++                    origin.setX(std::numeric_limits<qreal>::max());
++                    for (int g = gs; g < ge; ++g) {
++                        if (ti.glyphs.attributes[g].dontPrint)
++                            continue;
++                        const QFixedPoint &at = positions[firstOut[g]];
++                        origin.setX(qMin(origin.x(), (at.x - ti.glyphs.offsets[g].x).toReal() / stretch));
++                        origin.setY((at.y - ti.glyphs.offsets[g].y).toReal());
++                    }
++                }
++                QList<uint> parts;
++                QList<QPoint> offsets;
++                for (int g = firstOut[gs]; g < firstOut[ge]; ++g) {
++                    parts.append(glyphs[g]);
++                    offsets.append(((place(g) - origin) * unitsPerPixel).toPoint());
++                }
++                // Readers reverse the letters of a right-to-left ligature that is one glyph.
++                // So each letter and mark gets a glyph: the first draws all of it, the rest are blank.
++                // Widths include the spacing from shaping, or readers may split words there.
++                QStringList letters;
++                for (int k = c; k < e; ++k) {
++                    const bool joins = ti.chars[k].isLowSurrogate()
++                            || ti.chars[k].category() == QChar::Other_Format;
++                    if (letters.isEmpty() || !joins)
++                        letters.append(QString());
++                    letters.last().append(ti.chars[k]);
++                }
++                qreal width = 0;
++                for (int g = gs; g < ge; ++g)
++                    width += ti.glyphs.attributes[g].dontPrint ? 0 : ti.glyphs.advances[g].toReal() / stretch;
++                if ((ti.flags & QTextItem::RightToLeft) && width > 0) {
++                    // Marks get a sliver, letters share the rest.
++                    const qreal sliver = 2 / unitsPerPixel;
++                    qsizetype marks = 0;
++                    for (const QString &letter : std::as_const(letters))
++                        marks += letter.at(0).isMark();
++                    const bool thin = marks < letters.size() && width > 2 * marks * sliver;
++                    const qreal each = thin ? (width - marks * sliver) / (letters.size() - marks)
++                                            : width / letters.size();
++                    qreal shift = width;
++                    for (qsizetype k = 0; k < letters.size(); ++k) {
++                        const qreal own = thin && letters.at(k).at(0).isMark() ? sliver : each;
++                        shift -= own;
++                        if (k == 0) {
++                            for (QPoint &offset : offsets)
++                                offset.rx() -= qRound(shift * unitsPerPixel);
++                        }
++                        out.append({ font->addCluster(k ? QList<uint>() : parts, k ? QList<QPoint>() : offsets,
++                                                      letters.at(k), qRound(own * unitsPerPixel)),
++                                     origin.x() + shift, origin.y() });
++                    }
++                } else {
++                    out.append({ font->addCluster(parts, offsets, QString(ti.chars + c, e - c)),
++                                 origin.x(), origin.y() });
++                }
++            }
++            c = e;
++        }
++    } else {
++        for (int i = 0; i < glyphs.size(); ++i) {
++            const QPointF at = place(i);
++            out.append({ font->addGlyph(glyphs[i]), at.x(), at.y() });
++        }
+     }
++
++    const auto write = [&](qreal last_x, qreal last_y) {
++        for (const Out &o : out) {
++            char buf[5];
++            *currentPage << o.x - last_x << last_y - o.y << "Td <"
++                         << QPdf::toHex((ushort)o.glyph, buf) << "> Tj\n";
++            last_x = o.x;
++            last_y = o.y;
++        }
++    };
++    write(0., 0.);
+     if (synthesized & QFontEngine::SynthesizedBold) {
+         *currentPage << stretch << (synthesized & QFontEngine::SynthesizedItalic
+                             ? "0 .3 -1 0 0 Tm\n"
+                             : "0 0 -1 0 0 Tm\n");
+         *currentPage << "/Span << /ActualText <> >> BDC\n";
+-        last_x = 0.5*fe->lineThickness().toReal();
+-        last_y = 0.;
+-        for (int i = 0; i < glyphs.size(); ++i) {
+-            qreal x = positions[i].x.toReal();
+-            qreal y = positions[i].y.toReal();
+-            if (synthesized & QFontEngine::SynthesizedItalic)
+-                x += .3*y;
+-            x /= stretch;
+-            char buf[5];
+-            qsizetype g = font->addGlyph(glyphs[i]);
+-            *currentPage << x - last_x << last_y - y << "Td <"
+-                        << QPdf::toHex((ushort)g, buf) << "> Tj\n";
+-            last_x = x;
+-            last_y = y;
+-        }
++        write(0.5*fe->lineThickness().toReal(), 0.);
+         *currentPage << "EMC\n";
+     }
+ #endif
+--- a/src/gui/text/qfontsubset.cpp
++++ b/src/gui/text/qfontsubset.cpp
+@@ -241,6 +241,15 @@
+         ts << nranges << "beginbfrange\n"
+            << ranges << "endbfrange\n";
+     }
++    for (qsizetype g = 1; g < nGlyphs(); ++g) {
++        const auto it = clusters.constFind(g);
++        if (it == clusters.cend())
++            continue;
++        ts << "1 beginbfchar\n<" << QPdf::toHex((ushort)g, buf) << "> <";
++        for (QChar c : it->text)
++            ts << QPdf::toHex((ushort)c.unicode(), buf);
++        ts << ">\nendbfchar\n";
++    }
+     ts << "endcmap\n"
+         "CMapName currentdict /CMap defineresource pop\n"
+         "end\n"
+@@ -259,6 +268,24 @@
+     return idx;
+ }
+ 
++qsizetype QFontSubset::addCluster(const QList<uint> &glyphs, const QList<QPoint> &offsets, const QString &text, int width)
++{
++    QByteArray key(reinterpret_cast<const char *>(&width), sizeof(width));
++    for (qsizetype i = 0; i < glyphs.size(); ++i) {
++        const qint32 part[] = { qint32(glyphs.at(i)), offsets.at(i).x(), offsets.at(i).y() };
++        key.append(reinterpret_cast<const char *>(part), sizeof(part));
++    }
++    key.append(reinterpret_cast<const char *>(text.constData()), text.size() * sizeof(QChar));
++    const auto it = clusterIndexes.constFind(key);
++    if (it != clusterIndexes.cend())
++        return *it;
++    const qsizetype idx = glyph_indices.size();
++    glyph_indices.append(ClusterGlyph);
++    clusters.insert(idx, { glyphs, offsets, text, width });
++    clusterIndexes.insert(key, idx);
++    return idx;
++}
++
+ #endif // QT_NO_PDF
+ 
+ // ------------------------------ Truetype generation ----------------------------------------------
+@@ -1157,7 +1184,31 @@
+         glyph_t g = glyph_indices.at(i);
+         QPainterPath path;
+         glyph_metrics_t metric;
+-        fontEngine->getUnscaledGlyph(g, &path, &metric);
++        const auto cluster = clusters.constFind(i);
++        if (cluster == clusters.cend()) {
++            fontEngine->getUnscaledGlyph(g, &path, &metric);
++        } else if (cluster->glyphs.isEmpty()) {
++            g = 1; // blank
++            metric.xoff = cluster->width;
++            // PDFium drops letters that draw nothing, so leave a speck too small to see.
++            path.addRect(QRectF(cluster->width / 2, -1, 1, 1));
++            metric.x = cluster->width / 2;
++        } else {
++            g = cluster->glyphs.constFirst();
++            fontEngine->getUnscaledGlyph(g, &path, &metric);
++            path.translate(cluster->offsets.constFirst());
++            for (qsizetype k = 1; k < cluster->glyphs.size(); ++k) {
++                QPainterPath part;
++                glyph_metrics_t partMetric;
++                fontEngine->getUnscaledGlyph(cluster->glyphs.at(k), &part, &partMetric);
++                path.addPath(part.translated(cluster->offsets.at(k)));
++                metric.xoff += partMetric.xoff;
++            }
++            if (cluster->width >= 0)
++                metric.xoff = cluster->width;
++            if (cluster->glyphs.size() > 1 || cluster->width >= 0)
++                metric.x = QFixed::fromReal(path.boundingRect().x());
++        }
+         if (noEmbed) {
+             path = QPainterPath();
+             if (g == 0)
+--- a/src/gui/text/qfontsubset_p.h
++++ b/src/gui/text/qfontsubset_p.h
+@@ -45,11 +45,24 @@
+     static QByteArray glyphName(unsigned short unicode, bool symbol);
+ 
+     qsizetype addGlyph(uint index);
++    // A glyph cluster (letter, dots, marks) embedded as one glyph that maps to
++    // the text it was shaped from, so shaped scripts can be copied and searched.
++    // Offsets and the width are in font units. Without glyphs it is blank.
++    qsizetype addCluster(const QList<uint> &glyphs, const QList<QPoint> &offsets, const QString &text, int width = -1);
+ #endif
+     const uint object_id;
+     bool noEmbed;
+     QFontEngine *fontEngine;
+     QList<uint> glyph_indices;
++    struct Cluster {
++        QList<uint> glyphs;
++        QList<QPoint> offsets;
++        QString text;
++        int width; // or -1 for the glyphs' own
++    };
++    static constexpr uint ClusterGlyph = 0xffffffff; // placeholder in glyph_indices
++    QHash<qsizetype, Cluster> clusters;
++    QHash<QByteArray, qsizetype> clusterIndexes;
+     mutable int downloaded_glyphs;
+     mutable bool standard_font;
+     qsizetype nGlyphs() const { return glyph_indices.size(); }

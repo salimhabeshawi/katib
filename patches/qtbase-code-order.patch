@@ -1,0 +1,36 @@
+--- a/src/gui/text/qtextengine.cpp
++++ b/src/gui/text/qtextengine.cpp
+@@ -217,6 +217,9 @@
+         int end;
+     };
+ 
++    // Katib: characters that count as left to right whatever they are, in order.
++    QVarLengthArray<int> leftToRight;
++
+     void initScriptAnalysisAndIsolatePairs(Vector<IsolatePair> &isolatePairs)
+     {
+         int isolateStack[128];
+@@ -282,6 +285,10 @@
+                 break;
+             }
+         }
++        for (int pos : leftToRight) {
++            analysis[pos].bidiDirection = QChar::DirL;
++            analysis[pos].bidiFlags = 0;
++        }
+     }
+ 
+     struct DirectionalRun {
+@@ -2024,6 +2031,12 @@
+     QScriptAnalysis *analysis = scriptAnalysis.data();
+ 
+     QBidiAlgorithm bidi(layoutData->string.constData(), analysis, length, rtl);
++    if (specialData) {
++        for (const auto &range : std::as_const(specialData->formats)) {
++            if (range.start >= 0 && range.start < length && range.format.hasProperty(QTextFormat::UserProperty + 0x4b61))
++                bidi.leftToRight.append(range.start);
++        }
++    }
+     layoutData->hasBidi = bidi.process();
+ 
+     {

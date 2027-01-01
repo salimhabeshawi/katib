@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Katib
+Name[ar]=كاتب
+Comment=Write Markdown in Arabic and English
+Comment[ar]=كتابة ملفات Markdown بالعربية والإنجليزية
+Exec=katib %f
+Icon=io.github.salimhabeshawi.katib
+Categories=Office;TextEditor;Qt;
+MimeType=text/markdown;
+Keywords=markdown;arabic;editor;writing;
+Terminal=false
+StartupNotify=true

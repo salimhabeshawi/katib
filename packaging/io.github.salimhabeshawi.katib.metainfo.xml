@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.salimhabeshawi.katib</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <name>Katib</name>
+  <summary>Write Markdown in Arabic and English</summary>
+  <description>
+    <p>Katib is a small, fast Markdown editor made for Arabic as much as for English. Each line takes its own direction, and the preview and the PDF look the same.</p>
+    <ul>
+      <li>Export to PDF, Word and HTML</li>
+      <li>Spellcheck for Arabic, Persian, Urdu and English</li>
+      <li>Arabic from Latin letters</li>
+      <li>Vim keys</li>
+    </ul>
+  </description>
+  <launchable type="desktop-id">io.github.salimhabeshawi.katib.desktop</launchable>
+  <url type="homepage">https://github.com/salimhabeshawi/katib</url>
+  <content_rating type="oars-1.1"/>
+</component>

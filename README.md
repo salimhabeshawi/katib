@@ -1,251 +1,55 @@
-# Katib
+# Katib · كاتب
 
-> A focused desktop Markdown writing app built with Python and PySide6, designed for fast writing workflows, Arabic-first typography, RTL/LTR flexibility, and local PDF export.
+A small, fast Markdown editor made for Arabic as much as for English. For Linux and Windows.
 
-[![Python](https://img.shields.io/badge/Python-3.11+-blue.svg)](https://www.python.org/downloads/)
-[![PySide6](https://img.shields.io/badge/PySide6-Qt6-green.svg)](https://www.qt.io/qt-for-python)
-[![MarkdownIt](https://img.shields.io/badge/markdown--it-py-renderer-orange.svg)](https://markdown-it-py.readthedocs.io/)
-[![PDF Export](https://img.shields.io/badge/markdown--pdf-export-red.svg)](https://pypi.org/project/markdown-pdf/)
+- **Each line takes its own direction.** Arabic and English mix freely, also in lists, tables and code.
+- **The PDF looks like the preview**, page by page, and its Arabic text can be searched and copied. Word and HTML too.
+- **Math** in LaTeX's notation: `$x^2$` in a line, `$$…$$` on its own. Word gets equations it can edit.
+- **Spellcheck** for Arabic, Persian, Urdu and English, without the internet.
+- **Arabic from Latin letters**: type `mar7aba` and get مرحبا.
+- **Vim keys**, with visual modes, registers, macros and `:` commands.
+- Light and dark, in English or Arabic. Saves as you write.
 
-## Overview
+It starts in about a tenth of a second and is a download of 11 to 13 MB (28 MB for the portable Windows program).
 
-Katib is a local-first writing environment for Markdown documents. It combines a clean editor, live preview, file tree navigation, Vim-style modal editing, and export to PDF in one lightweight desktop app.
+![Writing in Arabic and English](docs/screenshots/editor.png)
 
-It is built for writers who switch between English and Arabic, and need direction-aware editing and rendering with minimal friction.
+![The preview, which the PDF matches](docs/screenshots/preview.png)
 
-## Screenshots
+## Install
 
-Place your screenshots in `docs/screenshots/` using these names:
+| System | Download |
+| --- | --- |
+| Windows 10 and 11 | [Installer](https://github.com/salimhabeshawi/katib/releases/latest/download/Katib-setup.exe), or [one file](https://github.com/salimhabeshawi/katib/releases/latest/download/Katib-portable.exe) that needs no installing |
+| Linux | [AppImage](https://github.com/salimhabeshawi/katib/releases/latest/download/Katib-x86_64.AppImage) ([ARM](https://github.com/salimhabeshawi/katib/releases/latest/download/Katib-aarch64.AppImage)): make it executable and open it |
+| Linux with Flatpak | [Flatpak](https://github.com/salimhabeshawi/katib/releases/latest/download/Katib-x86_64.flatpak) ([ARM](https://github.com/salimhabeshawi/katib/releases/latest/download/Katib-aarch64.flatpak)): `flatpak install --user Katib-x86_64.flatpak` |
 
-- `docs/screenshots/english.png`
-- `docs/screenshots/arabic.png`
+The AppImage runs on systems from 2018 or later; for Alpine and NixOS, use the Flatpak.
+Windows may warn about an unknown publisher, because the files are not signed: choose "More info", then "Run anyway".
+What is new is in the [changelog](CHANGELOG.md).
 
-English UI:
+## Use
 
-![Katib English UI](docs/screenshots/english.png)
+Open a folder of Markdown files, or start a new one. `Ctrl+Shift+P` finds every command and file.
 
-Arabic UI (RTL):
+| Keys | |
+| --- | --- |
+| `Ctrl+P` | preview |
+| `Ctrl+Shift+E` | export as PDF |
+| `Ctrl+Shift+A` | Arabic from Latin letters |
+| `F7` | next spelling mistake |
+| `Ctrl+Alt+D` | change text direction |
+| `Ctrl+Alt+V` | Vim keys |
+| `Tab` | indent a list item, or leave a pair such as `**bold**` |
 
-![Katib Arabic UI RTL](docs/screenshots/arabic.png)
+## Build
 
-## Key Highlights
-
-- Calm, distraction-free writing column
-- Project-based Markdown workflow
-- Live preview with markdown-it rendering
-- Arabic + RTL/LTR support across editor and preview
-- Vim mode with modal status, normal/insert/visual modes
-- Local PDF export (no cloud dependency)
-- Auto-save and session restore
-
-## Features
-
-### Writing Experience
-
-| Feature               | Description                                                                   |
-| --------------------- | ----------------------------------------------------------------------------- |
-| Smart Markdown typing | Auto-pairing for markers and symbols, plus fence/bracket enter splitting      |
-| List ergonomics       | Dash list indentation helpers and single-backspace list exit                  |
-| Line numbers          | Gutter with active-line highlighting and RTL-aware placement                  |
-| Vim mode              | Normal/Insert modes, visual modes, core motions/operators, `jj` insert escape |
-| Direction control     | Toggle RTL/LTR per document with stored preference                            |
-
-### Preview and Export
-
-| Feature             | Description                                                                 |
-| ------------------- | --------------------------------------------------------------------------- |
-| Live preview        | Immediate HTML preview from current editor text                             |
-| Markdown engine     | `markdown-it-py` with table and task list support                           |
-| Syntax highlighting | Pygments-based fenced code highlighting                                     |
-| PDF export          | Export current document to PDF with typography and direction styling        |
-| Arabic support      | Arabic-friendly font stack (Noto Kufi Arabic) in editor and rendered output |
-
-## Technology Stack
-
-### Core
-
-- Python 3.11+
-- PySide6 (Qt6)
-- markdown-it-py
-- mdit-py-plugins
-- markdown-pdf
-- Pygments
-- linkify-it-py
-
-### Architecture
-
-- Layered modules: `core/`, `services/`, `ui/`, `app/`
-- Service-based rendering/export pipeline (`MarkdownService`)
-- Stateful desktop workflow with settings/session persistence
-- Signal-slot UI updates for preview/status/file actions
-
-## Installation
-
-## Linux AppImage (Recommended for Most Users)
-
-Use this if you just want to install and run Katib.
-
-### Step 1: Download
-
-1. Open the latest GitHub Release:
-   https://github.com/salimhabeshawi/katib/releases/latest
-2. Or open different releases:
-   https://github.com/salimhabeshawi/katib/releases
-3. Download `Katib-x86_64.AppImage`.
-
-### Step 2: Move It to an Apps Folder
+With CMake, a C++20 compiler and Qt 6.8 or later:
 
 ```bash
-mkdir -p "$HOME/Applications/Katib"
-mv "$HOME/Downloads/Katib-x86_64.AppImage" "$HOME/Applications/Katib/"
-chmod +x "$HOME/Applications/Katib/Katib-x86_64.AppImage"
+cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build
+ctest --test-dir build
 ```
 
-### Step 3: Run It Once
-
-```bash
-"$HOME/Applications/Katib/Katib-x86_64.AppImage"
-```
-
-### Step 4: Create a Desktop Shortcut (Debian/Ubuntu/Linux Mint/Pop!\_OS)
-
-```bash
-mkdir -p "$HOME/.local/share/applications"
-cat > "$HOME/.local/share/applications/katib-appimage.desktop" <<EOF
-[Desktop Entry]
-Type=Application
-Name=Katib
-Comment=Markdown writing app
-Exec=$HOME/Applications/Katib/Katib-x86_64.AppImage
-Icon=accessories-text-editor
-Terminal=false
-Categories=Office;TextEditor;Utility;
-StartupNotify=true
-EOF
-update-desktop-database "$HOME/.local/share/applications" || true
-```
-
-### Step 5: Create a Desktop Shortcut (Arch/Manjaro/EndeavourOS)
-
-```bash
-mkdir -p "$HOME/.local/share/applications"
-cat > "$HOME/.local/share/applications/katib-appimage.desktop" <<EOF
-[Desktop Entry]
-Type=Application
-Name=Katib
-Comment=Markdown writing app
-Exec=$HOME/Applications/Katib/Katib-x86_64.AppImage
-Icon=accessories-text-editor
-Terminal=false
-Categories=Office;TextEditor;Utility;
-StartupNotify=true
-EOF
-update-desktop-database "$HOME/.local/share/applications" || true
-```
-
-After this, search for `Katib` in your app launcher and pin it to favorites/dock.
-
-### Optional: Use a Custom Icon in the Launcher
-
-If you downloaded `katib.png`, use this instead:
-
-```bash
-mkdir -p "$HOME/.local/share/icons"
-cp "$HOME/Downloads/katib.png" "$HOME/.local/share/icons/katib.png"
-sed -i 's|^Icon=.*|Icon='$HOME'/.local/share/icons/katib.png|' "$HOME/.local/share/applications/katib-appimage.desktop"
-```
-
-## Run From Source (For Developers)
-
-### Prerequisites
-
-- Python 3.11+
-- `uv`
-
-### Quick Start
-
-For HTTPS:
-
-```bash
-git clone https://github.com/salimhabeshawi/katib.git
-cd katib
-```
-
-For SSH:
-
-```bash
-git clone git@github.com:salimhabeshawi/katib.git
-cd katib
-```
-
-Create environment and install dependencies:
-
-```bash
-uv venv
-uv sync
-```
-
-Run:
-
-```bash
-uv run katib
-```
-
-## Project Structure
-
-```text
-katib/
-├── app/
-│   ├── __init__.py
-│   └── main.py
-├── core/
-│   ├── __init__.py
-│   ├── models.py
-│   └── project_manager.py
-├── docs/
-│   └── screenshots/
-│       ├── arabic.png
-│       └── english.png
-├── services/
-│   ├── __init__.py
-│   ├── markdown_service.py
-│   └── settings_service.py
-├── ui/
-│   ├── __init__.py
-│   ├── editor.py
-│   ├── file_tree.py
-│   ├── main_window.py
-│   ├── markdown_highlighter.py
-│   ├── preview.py
-│   ├── theme.py
-│   └── vim_mode.py
-├── pyproject.toml
-├── uv.lock
-└── README.md
-```
-
-## Usage Notes
-
-- Open or create a project folder, then work with `.md` files from the sidebar.
-- Use `Ctrl+P` to toggle preview.
-- Use `Ctrl+Alt+D` to toggle RTL/LTR.
-- Use `Ctrl+Alt+V` to toggle Vim mode.
-- Export current document with `Ctrl+Shift+E`.
-
-## Development
-
-Run checks and app locally:
-
-```bash
-uv run katib
-```
-
-If you modify dependencies:
-
-```bash
-uv sync
-```
-
-## Contributing
-
-Contributions are welcome via pull requests. Keep changes focused, test manually in both LTR and RTL flows, and update this README when behavior changes.
+More is in [Working on Katib](docs/development.md). What Katib is made of, with the licences, is in [third_party](third_party/licences/README.md).
